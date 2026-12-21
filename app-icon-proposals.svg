@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1120" viewBox="0 0 1000 1120">
+<rect width="1000" height="1120" fill="#10131c"/>
+<style>
+.card{fill:#202638;stroke:#495165;stroke-width:2}
+.mark{fill:none;stroke:#f2eee5;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
+.title{fill:#e9dfc8;font:700 22px sans-serif;letter-spacing:2px}
+.note{fill:#aeb6c7;font:16px sans-serif}
+.num{fill:#c9a45c;font:700 16px sans-serif;letter-spacing:3px}
+</style>
+<text x="500" y="46" text-anchor="middle" fill="#c9a45c" font-family="sans-serif" font-size="16" font-weight="700" letter-spacing="5">BOTC SOUNDMASTER · PISTES D’ICÔNE</text>
+<rect class="card" x="30" y="75" width="450" height="485" rx="28"/>
+<rect class="card" x="520" y="75" width="450" height="485" rx="28"/>
+<rect class="card" x="30" y="590" width="450" height="485" rx="28"/>
+<rect class="card" x="520" y="590" width="450" height="485" rx="28"/>
+<!-- 01 Gothic clocktower with audio waves -->
+<g class="mark">
+<path d="M174 338 C207 346 293 346 326 338 M190 338 C194 311 187 268 193 227 C198 195 215 174 233 151 C245 135 250 116 250 101 C253 126 263 145 280 165 C300 190 311 213 312 245 C313 281 306 313 316 338"/>
+<path d="M193 227 C222 211 280 211 312 227"/>
+<circle cx="252" cy="224" r="30"/><path d="M252 203v21l15 10"/>
+<path d="M155 204 C136 220 136 247 155 263 M137 186 C109 210 109 255 137 280 M345 204 C364 220 364 247 345 263 M363 186 C391 210 391 255 363 280"/>
+</g>
+<text class="num" x="255" y="390" text-anchor="middle">01</text>
+<text class="title" x="255" y="430" text-anchor="middle">LA TOUR SONORE</text>
+<text class="note" x="255" y="463" text-anchor="middle">Tour élancée, toit courbe et ondes</text>
+<!-- 02 Open grimoire with waveform -->
+<g class="mark">
+<path d="M555 185c50-25 98-18 145 8v130c-47-26-95-33-145-8zM845 185c-50-25-98-18-145 8v130c47-26 95-33 145-8z"/>
+<path d="M700 193v130M580 215c29-9 58-6 86 5M580 244c29-9 58-6 86 5M820 215c-29-9-58-6-86 5M820 244c-29-9-58-6-86 5"/>
+<path d="M625 278h24l12-22 20 44 18-34 15 12h24"/>
+<path d="M700 120v-20m-10 10h20"/>
+</g>
+<text class="num" x="745" y="390" text-anchor="middle">02</text>
+<text class="title" x="745" y="430" text-anchor="middle">LE GRIMOIRE AUDIO</text>
+<text class="note" x="745" y="463" text-anchor="middle">Livre occulte traversé par l’onde</text>
+<!-- 03 Clock face with waveform hands -->
+<g class="mark">
+<circle cx="255" cy="820" r="115"/>
+<path d="M255 705v22M255 913v22M140 820h22M348 820h22"/>
+<path d="M255 820l-4-58 18 34 19-25 17 49 24-5"/>
+<path d="M168 738c-18 22-18 52 0 74M342 738c18 22 18 52 0 74"/>
+<path d="M145 717c-30 36-30 80 0 116M365 717c30 36 30 80 0 116"/>
+</g>
+<text class="num" x="255" y="973" text-anchor="middle">03</text>
+<text class="title" x="255" y="1010" text-anchor="middle">LE CADRAN SONORE</text>
+<!-- 04 Hourglass with sound -->
+<g class="mark">
+<path d="M660 720h170M660 920h170M680 720c0 60 35 73 65 100-30 27-65 40-65 100M810 720c0 60-35 73-65 100 30 27 65 40 65 100"/>
+<path d="M714 770h62M700 890h90M745 830v33"/>
+<path d="M630 800c-20 18-20 42 0 60M600 783c-36 29-36 65 0 94M860 800c20 18 20 42 0 60M890 783c36 29 36 65 0 94"/>
+</g>
+<text class="num" x="745" y="973" text-anchor="middle">04</text>
+<text class="title" x="745" y="1010" text-anchor="middle">LE SABLE QUI RÉSONNE</text>
+</svg>
