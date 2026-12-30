@@ -4,30 +4,27 @@ Régie sonore minimaliste pour Blood on the Clocktower, construite avec Kotlin, 
 
 ## Accueil
 
-La page d’accueil présente trois commandes circulaires pour Journée, Soir et Nuit, plus Soundbox à la place du bouton Matin. Un appui long sur un moment ouvre le gestionnaire audio. Les niveaux des ambiances sont visibles sous forme de liquide : glisser verticalement sur un bouton règle leur volume indépendamment. Les transitions courtes jouent toujours à 100 % ; le volume de chaque moment ne module que son ambiance longue. Chaque moment lance sa transition puis une ambiance aléatoire.
+La page d’accueil présente Soundbox, Journée, Soir et Nuit autour de Play/Pause. Les icônes n’ont ni bulle ni libellé. Un glissement vertical règle le volume de l’ambiance associée ; les transitions courtes restent toujours à 100 %. Le bloc BOTC SOUNDMASTER et le nom du thème changent de thème par balayage horizontal. Un appui long sur Jour ou Nuit ouvre le gestionnaire audio.
 
-1. Le son déjà en cours diminue progressivement.
-2. Une transition choisie au hasard dans le pool démarre au début et se lit en entier.
-3. Une ambiance choisie au hasard dans son pool démarre à un point aléatoire du fichier, puis son volume augmente progressivement pendant 3 secondes.
+Jour ouvre le menu plein écran du minuteur. Au démarrage, l’application joue « Réveil » (anciennement Coq), puis une ambiance aléatoire du thème actif avec un fade-in de 3 secondes. À l’échéance, l’ambiance s’estompe et « Rassemblement » (anciennement Cloches) est joué une fois. Soir lance ou arrête le décompte sonore de 10 secondes à plein volume. Nuit conserve sa séquence de transition puis d’ambiance.
 
-Les ambiances bouclent et les volumes de chaque moment sont mémorisés. Les niveaux initiaux sont 75 % pour Journée, 25 % pour Soir et 100 % pour Nuit ; chaque bouton Soundbox commence à 75 %. Le fondu de sortie dure 500 ms. La lecture continue lorsque l’application passe en arrière-plan ou que l’écran se verrouille ; la notification média et l’écran verrouillé proposent les commandes de lecture.
+Les ambiances de Nuit et de Jour bouclent ; leurs volumes sont mémorisés (75 % pour Jour, 100 % pour Nuit). Chaque bouton Soundbox commence à 75 %. Le fondu de sortie dure 500 ms. La lecture continue lorsque l’application passe en arrière-plan ou que l’écran se verrouille ; la notification média et l’écran verrouillé proposent les commandes de lecture.
+
+## Thèmes et répertoire audio
+
+Les cinq thèmes intégrés sont Médiéval, Noir, Mystique, Antique et Occulte. Le nom du thème utilise sa police dédiée : Unifraktur Cook, Special Elite, Cormorant Garamond, Forum et Grenze Gotisch, dans cet ordre. Le Soundbox, le décompte de 10 secondes et les transitions courtes restent communs à tous les thèmes. Chaque thème possède ses pools d’ambiances longues pour Jour et Nuit. Le gestionnaire audio permet de choisir le pool à modifier. Ajouter ou retirer un fichier dans un pool n’affecte pas les autres thèmes.
+
+Les bibliothèques précédentes sont migrées automatiquement : les anciennes ambiances sont reprises dans le thème Médiéval et les fichiers de transition restent communs. Les nouvelles ambiances importées sont copiées dans le répertoire privé de l’application `filesDir/audio-library` ; DataStore conserve les pools et les volumes.
+
+À la première ouverture, l’application associe automatiquement Coq à « Réveil » de Jour, Cloche à « Rassemblement » de Jour, Loup à « Coucher » de Nuit, et le fichier de 10 secondes au bouton Soir. Ces samples peuvent être retirés ou remplacés. Les longues ambiances BOTC ne sont pas incluses afin de réduire le poids de l’application : ajoute tes fichiers depuis le gestionnaire audio.
+
+Le cadre circulaire de l’accueil utilise les PNG de `app/src/main/assets/theme-circles/` : `medieval_ring.png`, `noir_ring.png`, `mystique_ring.png`, `antique_ring.png` et `occulte_ring.png`. Le liseré reste le repli si un asset manque.
 
 ## Soundbox
 
 Le bouton Soundbox ouvre une grille de boutons personnalisés. Le bouton « Ajouter » demande un nom puis un fichier audio. Chaque son a son propre volume, réglable en glissant verticalement pour ajuster le remplissage liquide. Un appui joue l’effet une seule fois sans interrompre une ambiance en cours ; retoucher le son en cours l’arrête et toucher un autre son le remplace. Le bouton Play/Pause central arrête aussi l’effet Soundbox sans le reprendre au redémarrage de l’ambiance. Un appui long propose la suppression. Toucher le fond de la page revient à l’accueil. Les boutons et leurs volumes sont mémorisés avec DataStore.
 
-Le décompte de 10 secondes est accessible par l’icône chronomètre sous Soir, même sans sample associé. Il se joue à plein volume ; toucher l’icône pendant la lecture l’arrête et le réinitialise. Son fichier se configure séparément dans le répertoire audio. Le sablier au-dessus de l’en-tête ouvre le minuteur principal : une liste permet de choisir une durée de 1 à 20 minutes, affichée en mm:ss. Toucher à l’extérieur ferme la liste. Le minuteur ne déclenche pas de son à l’échéance.
-
-## Répertoire audio
-
-À la première ouverture, l’application associe automatiquement les sons courts embarqués : Coq pour la transition de Journée, Cloches pour Soir et Loup pour Nuit ; Wilhelm, Éclair, Cœur, Applaudissements, Rire démoniaque, Pouet et Roulement de tambour dans la Soundbox ; et le fichier de décompte sur l’icône 10 s. Les longues ambiances BOTC ne sont plus incluses afin de réduire le poids de l’application : ajoute tes fichiers d’ambiance depuis le gestionnaire audio. Les transitions et effets embarqués apparaissent dans les mêmes gestionnaires que les sons importés et peuvent être retirés.
-
-Un appui long sur Journée, Soir ou Nuit ouvre le gestionnaire. Pour chaque moment, associe :
-
-- plusieurs transitions courtes ;
-- plusieurs ambiances longues.
-
-Le bouton « Ajouter » ajoute chaque fichier au pool du moment ; le bouton de suppression retire individuellement un fichier. Les fichiers sélectionnés sont copiés dans le répertoire privé de l’application `filesDir/audio-library`. DataStore conserve les pools et les volumes. Les anciennes bibliothèques à fichier unique sont migrées automatiquement au chargement.
+Le décompte de 10 secondes est déclenché par l’icône Soir, même sans sample associé. Il se joue à plein volume ; retoucher l’icône pendant la lecture l’arrête et le réinitialise. Son fichier se configure séparément dans le répertoire audio. Le minuteur principal, ouvert par l’icône Jour, permet de choisir une durée de 1 à 20 minutes. Il affiche le temps restant sur l’accueil et joue « Rassemblement » à l’échéance.
 
 ## Compiler
 

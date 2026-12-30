@@ -1,6 +1,7 @@
 package fr.botcsoundmaster
 
 import android.content.ComponentName
+import android.graphics.BitmapFactory
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.Bundle
@@ -12,10 +13,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,18 +39,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -79,8 +87,12 @@ private enum class SoundMoment(val key: String, val label: String, val icon: Ima
     NIGHT("night", "NUIT", Icons.Default.NightsStay),
 }
 
-private fun transitionKey(moment: SoundMoment) = "${moment.key}_transition"
-private fun ambienceKey(moment: SoundMoment) = "${moment.key}_ambience"
+private fun transitionKey(moment: SoundMoment) = when (moment) {
+    SoundMoment.DAY -> DAY_WAKE_KEY
+    SoundMoment.EVENING -> ""
+    SoundMoment.NIGHT -> NIGHT_TRANSITION_KEY
+}
+private fun ambienceKey(moment: SoundMoment) = moment.key
 private fun mediaItem(path: String, title: String): MediaItem = MediaItem.Builder()
     .setUri(if (path.startsWith("asset:///")) Uri.parse(path) else Uri.fromFile(File(path)))
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist("BOTC Soundmaster").build())
@@ -120,6 +132,7 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
     var showSoundbox by remember { mutableStateOf(value = false) }
     var importKey by remember { mutableStateOf<String?>(null) }
     var pendingSoundboxName by remember { mutableStateOf<String?>(null) }
+    var pendingAmbienceTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     BackHandler(enabled = showSoundbox) {
         showSoundbox = false
@@ -128,19 +141,6 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
     var isPlaying by remember { mutableStateOf(value = false) }
     var timerDeadlineElapsed by remember { mutableStateOf<Long?>(null) }
     var timerRemainingMillis by remember { mutableStateOf<Long?>(null) }
-
-    LaunchedEffect(timerDeadlineElapsed) {
-        val deadline = timerDeadlineElapsed ?: return@LaunchedEffect
-        while (true) {
-            val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            timerRemainingMillis = remaining
-            if (remaining == 0L) {
-                timerDeadlineElapsed = null
-                break
-            }
-            delay(250.milliseconds)
-        }
-    }
 
     var isAmbienceActive by remember { mutableStateOf(value = false) }
     var isTransitionActive by remember { mutableStateOf(value = false) }
@@ -151,6 +151,7 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
         momentVolumes = SoundMoment.entries.associate { it.key to library.volumeFor(it.key) }
     }
     var nextAmbience by remember { mutableStateOf<Pair<SoundMoment, String>?>(null) }
+    var dayGatheringPath by remember { mutableStateOf<String?>(null) }
     var awaitingAmbienceReady by remember { mutableStateOf(value = false) }
     var fadeJob by remember { mutableStateOf<Job?>(null) }
 
@@ -214,8 +215,10 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
     val importAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val key = importKey
         val soundboxName = pendingSoundboxName
+        val ambienceTarget = pendingAmbienceTarget
         importKey = null
         pendingSoundboxName = null
+        pendingAmbienceTarget = null
         if (uri != null) {
             scope.launch {
                 val path = runCatching {
@@ -225,7 +228,9 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
                 }.getOrElse {
                     return@launch
                 }
-                if (key == COUNTDOWN_SOUND_KEY) {
+                if (ambienceTarget != null) {
+                    store.addThemeAmbience(ambienceTarget.first, ambienceTarget.second, path)
+                } else if (key == COUNTDOWN_SOUND_KEY) {
                     store.setCountdownSound(path)
                 } else if (key != null) {
                     store.addFile(key, path)
@@ -239,44 +244,111 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
     }
 
     fun requestImport(key: String) {
+        pendingAmbienceTarget = null
         pendingSoundboxName = null
         importKey = key
         importAudio.launch(arrayOf("audio/*"))
     }
 
+    fun requestAmbienceImport(themeId: String, momentKey: String) {
+        importKey = null
+        pendingSoundboxName = null
+        pendingAmbienceTarget = themeId to momentKey
+        importAudio.launch(arrayOf("audio/*"))
+    }
+
     fun requestSoundboxImport(name: String) {
+        pendingAmbienceTarget = null
         importKey = null
         pendingSoundboxName = name
         importAudio.launch(arrayOf("audio/*"))
     }
 
-    fun playMoment(moment: SoundMoment) {
-        if (activeMoment == moment && (player.isPlaying || awaitingAmbienceReady)) return
-
-        val transition = library.files[transitionKey(moment)].orEmpty().randomOrNull()
-        val ambience = library.files[ambienceKey(moment)].orEmpty().randomOrNull()
-        if (transition == null || ambience == null) return
-
+    fun startAmbienceSequence(moment: SoundMoment, shortSamplePath: String, ambiencePath: String, sampleTitle: String) {
         activeMoment = moment
         nextAmbience = null
         awaitingAmbienceReady = false
         isAmbienceActive = false
         isTransitionActive = false
 
-        fun beginTransition() {
+        fun beginShortSample() {
             player.stop()
             player.repeatMode = Player.REPEAT_MODE_OFF
             isTransitionActive = true
             player.volume = 1f
-            nextAmbience = moment to ambience
-            player.setMediaItem(mediaItem(transition, "Transition · ${moment.label}"))
+            nextAmbience = moment to ambiencePath
+            player.setMediaItem(mediaItem(shortSamplePath, sampleTitle))
             player.prepare()
             player.play()
         }
-        if (player.isPlaying) {
-            fadeTo(0f, onFinished = ::beginTransition)
-        } else {
-            beginTransition()
+
+        if (player.isPlaying) fadeTo(0f, onFinished = ::beginShortSample)
+        else beginShortSample()
+    }
+
+    fun playMoment(moment: SoundMoment) {
+        if (activeMoment == moment && (player.isPlaying || awaitingAmbienceReady)) return
+        val shortSample = library.files[transitionKey(moment)].orEmpty().randomOrNull() ?: return
+        val ambience = library.themeAmbiences[library.selectedThemeId]
+            ?.get(ambienceKey(moment))
+            .orEmpty()
+            .randomOrNull() ?: return
+        startAmbienceSequence(
+            moment,
+            shortSample,
+            ambience,
+            if (moment == SoundMoment.NIGHT) "Coucher · Nuit" else "Transition · ${moment.label}",
+        )
+    }
+
+    fun startDaySession() {
+        val wakeSample = library.files[DAY_WAKE_KEY].orEmpty().randomOrNull() ?: return
+        val gatheringSample = library.files[DAY_GATHERING_KEY].orEmpty().randomOrNull()
+        val ambience = library.themeAmbiences[library.selectedThemeId]
+            ?.get(SoundMoment.DAY.key)
+            .orEmpty()
+            .randomOrNull() ?: return
+        dayGatheringPath = gatheringSample
+        startAmbienceSequence(SoundMoment.DAY, wakeSample, ambience, "Réveil")
+    }
+
+    fun finishDaySession() {
+        val gatheringSample = dayGatheringPath
+        dayGatheringPath = null
+        val shouldFadeOut = isAmbienceActive && player.isPlaying
+        nextAmbience = null
+        awaitingAmbienceReady = false
+        isAmbienceActive = false
+        isTransitionActive = false
+        activeMoment = null
+
+        fun playGatheringSample() {
+            player.stop()
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.volume = 1f
+            if (gatheringSample != null) {
+                player.setMediaItem(mediaItem(gatheringSample, "Rassemblement"))
+                player.prepare()
+                player.play()
+            }
+        }
+
+        if (shouldFadeOut) fadeTo(0f, onFinished = ::playGatheringSample)
+        else playGatheringSample()
+    }
+
+    LaunchedEffect(timerDeadlineElapsed) {
+        val deadline = timerDeadlineElapsed ?: return@LaunchedEffect
+        while (true) {
+            val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            timerRemainingMillis = remaining
+            if (remaining == 0L) {
+                timerRemainingMillis = null
+                timerDeadlineElapsed = null
+                finishDaySession()
+                break
+            }
+            delay(250.milliseconds)
         }
     }
 
@@ -288,9 +360,19 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
                 showLibrary -> AudioLibraryScreen(
                     files = library.files,
                     countdownSoundPath = library.countdownSoundPath,
+                    themeAmbiences = library.themeAmbiences,
+                    selectedThemeId = library.selectedThemeId,
                     directory = File(context.filesDir, "audio-library").absolutePath,
                     onBack = { showLibrary = false },
                     onImport = ::requestImport,
+                    onSelectTheme = { themeId -> scope.launch { store.setSelectedTheme(themeId) } },
+                    onImportAmbience = ::requestAmbienceImport,
+                    onRemoveAmbience = { themeId, momentKey, path ->
+                        scope.launch {
+                            store.removeThemeAmbience(themeId, momentKey, path)
+                            if (!path.startsWith("asset:///")) withContext(Dispatchers.IO) { File(path).delete() }
+                        }
+                    },
                     onRemove = { key, path ->
                         scope.launch {
                             if (key == COUNTDOWN_SOUND_KEY) store.setCountdownSound(null)
@@ -323,8 +405,13 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
                 )
                 else -> HomeScreen(
                     files = library.files,
+                    theme = SoundThemes.require(library.selectedThemeId),
+                    themeAmbiences = library.themeAmbiences[library.selectedThemeId].orEmpty(),
+                    countdownConfigured = library.countdownSoundPath != null,
+                    onThemeSwipe = { direction ->
+                        scope.launch { store.setSelectedTheme(SoundThemes.step(library.selectedThemeId, direction).id) }
+                    },
                     volumes = momentVolumes,
-                    activeMoment = activeMoment,
                     isPlaying = isPlaying,
                     onMomentClick = ::playMoment,
                     onVolumeChange = { moment, volume ->
@@ -348,6 +435,7 @@ private fun SoundmasterApp(store: SoundStore, player: ExoPlayer) {
                         val duration = minutes * 60_000L
                         timerRemainingMillis = duration
                         timerDeadlineElapsed = SystemClock.elapsedRealtime() + duration
+                        startDaySession()
                     },
                     onCountdownClick = {
                         library.countdownSoundPath?.let { path ->
@@ -381,10 +469,37 @@ private fun formatTimer(remainingMillis: Long): String {
 }
 
 @Composable
+private fun ThemeCircleFrame(theme: SoundTheme, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val artwork = remember(theme.circleArtworkAsset) {
+        runCatching {
+            context.assets.open(theme.circleArtworkAsset).use { stream ->
+                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+    if (artwork != null) {
+        Image(
+            bitmap = artwork,
+            contentDescription = null,
+            modifier = modifier,
+            contentScale = ContentScale.Fit,
+        )
+    } else {
+        Canvas(modifier) {
+            drawCircle(color = Gold.copy(alpha = 0.22f), style = Stroke(width = 1.dp.toPx()))
+        }
+    }
+}
+
+@Composable
 private fun HomeScreen(
     files: Map<String, List<String>>,
+    theme: SoundTheme,
+    themeAmbiences: Map<String, List<String>>,
+    countdownConfigured: Boolean,
+    onThemeSwipe: (Int) -> Unit,
     volumes: Map<String, Float>,
-    activeMoment: SoundMoment?,
     isPlaying: Boolean,
     onMomentClick: (SoundMoment) -> Unit,
     onVolumeChange: (SoundMoment, Float) -> Unit,
@@ -417,22 +532,40 @@ private fun HomeScreen(
         val ringSize = (maxWidth - 40.dp)
             .coerceAtMost(360.dp)
             .coerceAtMost(usableHeight * 0.44f)
-            .coerceAtMost(((maxHeight - verticalMargin - 46.dp - ringCenter) * 2f).coerceAtLeast(0.dp))
+            .coerceAtMost(((maxHeight - verticalMargin - 68.dp - ringCenter) * 2f).coerceAtLeast(0.dp))
         val ringTop = (ringCenter - ringSize / 2f).coerceAtLeast(verticalMargin)
-        val titleBottom = verticalMargin + 44.dp
+        val titleBottom = verticalMargin + 68.dp
         val timerTop = (((titleBottom + ringTop) * 0.5f) - 30.dp)
             .coerceAtLeast(titleBottom + 6.dp)
 
+        var horizontalDrag by remember(theme.id) { mutableFloatStateOf(0f) }
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = verticalMargin),
+                .offset(y = verticalMargin)
+                .pointerInput(theme.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                horizontalDrag < -48f -> onThemeSwipe(1)
+                                horizontalDrag > 48f -> onThemeSwipe(-1)
+                            }
+                            horizontalDrag = 0f
+                        },
+                        onHorizontalDrag = { change, amount ->
+                            horizontalDrag += amount
+                            change.consume()
+                        },
+                    )
+                },
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
                 "BOTC",
+                modifier = Modifier.offset(y = if (theme.id == "noir") 3.dp else 0.dp),
                 color = Gold,
-                fontSize = 12.sp,
+                fontFamily = theme.titleFont,
+                fontSize = 12.sp * 1.2f,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 4.sp,
             )
@@ -443,42 +576,65 @@ private fun HomeScreen(
                 fontWeight = FontWeight.Black,
                 letterSpacing = 2.sp,
             )
+            Text(
+                text = theme.displayName.uppercase(),
+                modifier = Modifier.offset(y = if (theme.id == "noir") 3.dp else 0.dp),
+                color = Gold.copy(alpha = 0.9f),
+                fontFamily = theme.titleFont,
+                fontSize = 14.sp * 1.2f,
+                letterSpacing = 2.4.sp,
+            )
         }
 
-        Text(
-            text = timerDisplay ?: "--:--",
+        timerDisplay?.let { display ->
+            Text(
+                text = display,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = timerTop)
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clickable(onClick = ::openTimerDialog),
+                color = Gold,
+                fontSize = 50.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 2.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
+
+        val controlSize = ringSize / 3f
+        val previousBubbleLayoutSize = ringSize * 0.87f
+        val bubbleLayoutSize = controlSize + (previousBubbleLayoutSize - controlSize) * 0.9f
+
+        ThemeCircleFrame(
+            theme = theme,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = timerTop)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clickable(onClick = ::openTimerDialog),
-            color = if (timerDisplay == null) Muted else Gold,
-            fontSize = 50.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 2.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
+                .offset(y = ringTop - ringSize * 0.25f)
+                .size(ringSize * 1.5f),
         )
-
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = ringTop)
-                .size(ringSize)
-                .drawBehind {
-                    drawCircle(color = Gold.copy(alpha = 0.22f), style = Stroke(width = 1.dp.toPx()))
-                },
+                .offset(y = ringTop + (ringSize - bubbleLayoutSize) / 2f)
+                .size(bubbleLayoutSize),
         ) {
-            val controlSize = ringSize / 3f
             SoundboxHomeButton(
                 controlSize = controlSize,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onClick = onOpenSoundbox,
             )
             SoundMoment.entries.forEach { moment ->
-                val ready = files.containsKey(transitionKey(moment)) && files.containsKey(ambienceKey(moment))
-                val selected = activeMoment == moment
+                val ready = when (moment) {
+                    SoundMoment.DAY -> files[DAY_WAKE_KEY].orEmpty().isNotEmpty() &&
+                        files[DAY_GATHERING_KEY].orEmpty().isNotEmpty() &&
+                        themeAmbiences[moment.key].orEmpty().isNotEmpty()
+                    SoundMoment.EVENING -> countdownConfigured
+                    SoundMoment.NIGHT -> files[NIGHT_TRANSITION_KEY].orEmpty().isNotEmpty() &&
+                        themeAmbiences[moment.key].orEmpty().isNotEmpty()
+                }
                 val position = when (moment) {
                     SoundMoment.DAY -> Modifier.align(Alignment.CenterEnd)
                     SoundMoment.EVENING -> Modifier.align(Alignment.BottomCenter)
@@ -487,12 +643,18 @@ private fun HomeScreen(
                 MomentControl(
                     moment = moment,
                     configured = ready,
-                    selected = selected,
-                    playing = selected && isPlaying,
-                    volume = volumes[moment.key] ?: DEFAULT_MUSIC_VOLUME,
+                    volume = if (moment == SoundMoment.EVENING) 1f
+                        else volumes[moment.key] ?: DEFAULT_MUSIC_VOLUME,
                     controlSize = controlSize,
                     modifier = position,
-                    onClick = { onMomentClick(moment) },
+                    volumeControlEnabled = moment != SoundMoment.EVENING,
+                    onClick = {
+                        when (moment) {
+                            SoundMoment.DAY -> openTimerDialog()
+                            SoundMoment.EVENING -> onCountdownClick()
+                            SoundMoment.NIGHT -> onMomentClick(moment)
+                        }
+                    },
                     onLongClick = onMomentLongPress,
                     onVolumeChange = { onVolumeChange(moment, it) },
                     onVolumeChangeFinished = { onVolumeChangeFinished(moment) },
@@ -500,114 +662,83 @@ private fun HomeScreen(
             }
             IconButton(
                 onClick = onTogglePlayback,
-                modifier = Modifier.align(Alignment.Center).size(52.dp),
+                modifier = Modifier.align(Alignment.Center).size(78.dp * 0.8f),
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isPlaying) "Mettre en pause" else "Reprendre la lecture",
                     tint = Gold,
-                    modifier = Modifier.size(30.dp),
+                    modifier = Modifier.size(45.dp * 0.8f),
                 )
             }
         }
 
-        IconButton(
-            onClick = onCountdownClick,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = ringTop + ringSize + 2.dp)
-                .size(44.dp),
-        ) {
-            StopwatchGlyph(Modifier.size(24.dp))
-        }
+    }
+
+    BackHandler(enabled = showTimerDialog) {
+        showTimerDialog = false
     }
 
     if (showTimerDialog) {
         val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedTimerMinutes - 1)
-        Dialog(onDismissRequest = { showTimerDialog = false }) {
-            Surface(
-                color = Panel,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth(0.72f),
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().background(Ink),
+        ) {
+            val edgeSpace = maxHeight * 0.1f
+            Text(
+                text = "MINUTEUR",
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = edgeSpace + 18.dp),
+                color = Parchment,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp,
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .heightIn(max = maxHeight * 0.58f)
+                    .padding(horizontal = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                contentPadding = PaddingValues(vertical = 12.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("MINUTEUR", color = Gold, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        items((1..20).toList()) { minutes ->
-                            Text(
-                                text = minutes.toString(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (minutes == selectedTimerMinutes) Gold.copy(alpha = 0.18f) else Color.Transparent)
-                                    .clickable { selectedTimerMinutes = minutes }
-                                    .padding(vertical = 10.dp),
-                                color = if (minutes == selectedTimerMinutes) Gold else Parchment,
-                                fontSize = 20.sp,
-                                fontWeight = if (minutes == selectedTimerMinutes) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                    TextButton(onClick = {
-                        onStartTimer(selectedTimerMinutes.toLong())
-                        showTimerDialog = false
-                    }) {
-                        Text("Démarrer", color = Gold, fontWeight = FontWeight.Bold)
-                    }
+                items((1..20).toList()) { minutes ->
+                    Text(
+                        text = minutes.toString(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (minutes == selectedTimerMinutes) Gold.copy(alpha = 0.18f) else Color.Transparent)
+                            .clickable { selectedTimerMinutes = minutes }
+                            .padding(vertical = 10.dp),
+                        color = if (minutes == selectedTimerMinutes) Gold else Parchment,
+                        fontSize = 24.sp,
+                        fontWeight = if (minutes == selectedTimerMinutes) FontWeight.Bold else FontWeight.Normal,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
+            TextButton(
+                onClick = {
+                    onStartTimer(selectedTimerMinutes.toLong())
+                    showTimerDialog = false
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = edgeSpace + 6.dp),
+            ) {
+                Text(
+                    text = "DÉMARRER",
+                    color = Gold,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.sp,
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun StopwatchGlyph(modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.075f
-        val center = Offset(size.width * 0.5f, size.height * 0.57f)
-        drawCircle(
-            color = Gold,
-            radius = size.minDimension * 0.34f,
-            center = center,
-            style = Stroke(width = stroke),
-        )
-        drawLine(
-            color = Gold,
-            start = Offset(size.width * 0.5f, size.height * 0.23f),
-            end = Offset(size.width * 0.5f, size.height * 0.09f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Gold,
-            start = Offset(size.width * 0.39f, size.height * 0.09f),
-            end = Offset(size.width * 0.61f, size.height * 0.09f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Gold,
-            start = center,
-            end = Offset(size.width * 0.5f, size.height * 0.34f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = Gold,
-            start = center,
-            end = Offset(size.width * 0.68f, size.height * 0.64f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
     }
 }
 
@@ -617,25 +748,23 @@ private fun SoundboxHomeButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val buttonSize = (controlSize - 24.dp).coerceAtLeast(64.dp)
-    Box(modifier = modifier.size(controlSize), contentAlignment = Alignment.Center) {
-        Card(
-            onClick = onClick,
-            modifier = Modifier.size(buttonSize),
-            shape = CircleShape,
-            colors = CardDefaults.cardColors(containerColor = Panel),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(buttonSize * 0.08f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(Icons.Default.GraphicEq, contentDescription = null, tint = Gold, modifier = Modifier.size(buttonSize * 0.31f))
-                Spacer(Modifier.height(3.dp))
-                Text("SOUNDBOX", color = Parchment, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, textAlign = TextAlign.Center, maxLines = 1)
-            }
-        }
+    val iconSize = ((controlSize - 24.dp).coerceAtLeast(64.dp)) * 0.62f
+    Box(
+        modifier = modifier
+            .size(controlSize)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.GraphicEq,
+            contentDescription = "Ouvrir Soundbox",
+            tint = Gold,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 
@@ -1023,86 +1152,100 @@ private fun SoundboxIcon(iconKey: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun LiquidFilledIcon(
+    icon: ImageVector,
+    volume: Float,
+    size: androidx.compose.ui.unit.Dp,
+    baseTint: Color,
+    fillTint: Color,
+) {
+    val level = volume.coerceIn(0f, 1f)
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = baseTint,
+        modifier = Modifier
+            .size(size)
+            .drawWithContent {
+                drawContext.canvas.saveLayer(Rect(Offset.Zero, this.size), Paint())
+                drawContent()
+                if (level > 0f) {
+                    val surfaceY = this.size.height * (1f - level)
+                    val waveAmplitude = this.size.height * 0.025f
+                    val waveLength = this.size.width * 0.72f
+                    val wave = Path().apply {
+                        moveTo(0f, this@drawWithContent.size.height)
+                        lineTo(0f, surfaceY)
+                        var x = 0f
+                        while (x <= this@drawWithContent.size.width) {
+                            val y = surfaceY +
+                                sin((x / waveLength) * (2f * Math.PI)).toFloat() * waveAmplitude
+                            lineTo(x, y)
+                            x += 2f
+                        }
+                        lineTo(this@drawWithContent.size.width, this@drawWithContent.size.height)
+                        close()
+                    }
+                    drawPath(wave, fillTint, blendMode = BlendMode.SrcIn)
+                }
+                drawContext.canvas.restore()
+            },
+    )
+}
+
+@Composable
 private fun MomentControl(
     moment: SoundMoment,
     configured: Boolean,
-    selected: Boolean,
-    playing: Boolean,
     volume: Float,
     controlSize: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
+    volumeControlEnabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onVolumeChange: (Float) -> Unit,
     onVolumeChangeFinished: () -> Unit,
 ) {
-    val background = when {
-        selected && playing -> Gold
-        selected -> Oxblood
-        else -> Panel
-    }
-    val foreground = if (selected && playing) Ink else if (configured) Parchment else Muted
-    val buttonSize = (controlSize - 24.dp).coerceAtLeast(64.dp)
+    val iconSize = ((controlSize - 24.dp).coerceAtLeast(64.dp)) * 0.62f
     Box(
-        modifier = modifier.size(controlSize),
+        modifier = modifier
+            .size(controlSize)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onClickLabel = "Lire ${moment.label.lowercase()}",
+                onLongClickLabel = "Ouvrir le gestionnaire audio",
+            )
+            .then(
+                if (volumeControlEnabled) {
+                    Modifier.pointerInput(controlSize) {
+                        detectVerticalDragGestures(
+                            onDragStart = { position ->
+                                onVolumeChange((1f - position.y / size.height).coerceIn(0f, 1f))
+                            },
+                            onDragEnd = onVolumeChangeFinished,
+                            onDragCancel = onVolumeChangeFinished,
+                            onVerticalDrag = { change, _ ->
+                                change.consume()
+                                onVolumeChange((1f - change.position.y / size.height).coerceIn(0f, 1f))
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(buttonSize)
-                .clip(CircleShape)
-                .background(background)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                    onLongClickLabel = "Ouvrir le gestionnaire audio",
-                )
-                .pointerInput(buttonSize) {
-                    detectVerticalDragGestures(
-                        onDragStart = { position ->
-                            onVolumeChange((1f - position.y / size.height).coerceIn(0f, 1f))
-                        },
-                        onDragEnd = onVolumeChangeFinished,
-                        onDragCancel = onVolumeChangeFinished,
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            onVolumeChange((1f - change.position.y / size.height).coerceIn(0f, 1f))
-                        },
-                    )
-                },
-        ) {
-            Canvas(Modifier.matchParentSize().clip(CircleShape)) {
-                val level = volume.coerceIn(0f, 1f)
-                val surfaceY = size.height * (1f - level)
-                val waveAmplitude = size.height * 0.018f
-                val waveLength = size.width * 0.72f
-                val wave = Path().apply {
-                    moveTo(0f, size.height)
-                    lineTo(0f, surfaceY)
-                    var x = 0f
-                    while (x <= size.width) {
-                        val y = surfaceY + sin((x / waveLength) * (2f * Math.PI)).toFloat() * waveAmplitude
-                        lineTo(x, y)
-                        x += 3f
-                    }
-                    lineTo(size.width, size.height)
-                    close()
-                }
-                drawPath(
-                    path = wave,
-                    color = if (selected && playing) Parchment.copy(alpha = 0.68f) else Gold.copy(alpha = 0.78f),
-                )
-            }
-            Column(
-                modifier = Modifier.fillMaxSize().padding(buttonSize * 0.08f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Icon(moment.icon, contentDescription = null, tint = if (configured && !selected) Gold else foreground, modifier = Modifier.size(buttonSize * 0.31f))
-                Spacer(Modifier.height(3.dp))
-                Text(moment.label, color = foreground, fontSize = 8.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp, textAlign = TextAlign.Center, maxLines = 1)
-            }
-        }
+        LiquidFilledIcon(
+            icon = moment.icon,
+            volume = volume,
+            size = iconSize,
+            baseTint = if (configured) Parchment else Muted,
+            fillTint = Gold,
+        )
     }
 }
 
@@ -1110,9 +1253,14 @@ private fun MomentControl(
 private fun AudioLibraryScreen(
     files: Map<String, List<String>>,
     countdownSoundPath: String?,
+    themeAmbiences: Map<String, Map<String, List<String>>>,
+    selectedThemeId: String,
     directory: String,
     onBack: () -> Unit,
     onImport: (String) -> Unit,
+    onSelectTheme: (String) -> Unit,
+    onImportAmbience: (String, String) -> Unit,
+    onRemoveAmbience: (String, String, String) -> Unit,
     onRemove: (String, String) -> Unit,
 ) {
     Column(
@@ -1130,13 +1278,29 @@ private fun AudioLibraryScreen(
         Text(directory, color = Gold.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
 
         AudioFileRow(
-            label = "DÉCOMPTE · 10 SECONDES",
+            label = "SOIR · CHRONOMÈTRE · 10 SECONDES",
             paths = listOfNotNull(countdownSoundPath),
             onChoose = { onImport(COUNTDOWN_SOUND_KEY) },
             onRemove = { path -> onRemove(COUNTDOWN_SOUND_KEY, path) },
         )
 
-        SoundMoment.entries.forEach { moment ->
+        Text("AMBIANCES DU THÈME", color = Gold, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SoundThemes.all.forEach { theme ->
+                val selected = theme.id == selectedThemeId
+                TextButton(
+                    onClick = { onSelectTheme(theme.id) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = if (selected) Gold else Muted),
+                ) {
+                    Text(theme.displayName, fontFamily = theme.titleFont, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+        }
+
+        listOf(SoundMoment.DAY, SoundMoment.NIGHT).forEach { moment ->
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1144,19 +1308,39 @@ private fun AudioLibraryScreen(
                         Spacer(Modifier.width(10.dp))
                         Text(moment.label.lowercase().replaceFirstChar(Char::uppercase), color = Parchment, fontWeight = FontWeight.Bold)
                     }
-                    AudioFileRow(
-                        label = "TRANSITIONS · courtes",
-                        paths = files[transitionKey(moment)].orEmpty(),
-                        onChoose = { onImport(transitionKey(moment)) },
-                        onRemove = { path -> onRemove(transitionKey(moment), path) },
-                    )
-                    HorizontalDivider(color = Muted.copy(alpha = 0.16f))
-                    AudioFileRow(
-                        label = "AMBIANCES · longues",
-                        paths = files[ambienceKey(moment)].orEmpty(),
-                        onChoose = { onImport(ambienceKey(moment)) },
-                        onRemove = { path -> onRemove(ambienceKey(moment), path) },
-                    )
+                    if (moment == SoundMoment.DAY) {
+                        AudioFileRow(
+                            label = "RÉVEIL · court · commun",
+                            paths = files[DAY_WAKE_KEY].orEmpty(),
+                            onChoose = { onImport(DAY_WAKE_KEY) },
+                            onRemove = { path -> onRemove(DAY_WAKE_KEY, path) },
+                        )
+                        AudioFileRow(
+                            label = "AMBIANCE · longue · ${SoundThemes.require(selectedThemeId).displayName}",
+                            paths = themeAmbiences[selectedThemeId]?.get(SoundMoment.DAY.key).orEmpty(),
+                            onChoose = { onImportAmbience(selectedThemeId, SoundMoment.DAY.key) },
+                            onRemove = { path -> onRemoveAmbience(selectedThemeId, SoundMoment.DAY.key, path) },
+                        )
+                        AudioFileRow(
+                            label = "RASSEMBLEMENT · court · commun",
+                            paths = files[DAY_GATHERING_KEY].orEmpty(),
+                            onChoose = { onImport(DAY_GATHERING_KEY) },
+                            onRemove = { path -> onRemove(DAY_GATHERING_KEY, path) },
+                        )
+                    } else {
+                        AudioFileRow(
+                            label = "COUCHER · court · commun",
+                            paths = files[NIGHT_TRANSITION_KEY].orEmpty(),
+                            onChoose = { onImport(NIGHT_TRANSITION_KEY) },
+                            onRemove = { path -> onRemove(NIGHT_TRANSITION_KEY, path) },
+                        )
+                        AudioFileRow(
+                            label = "AMBIANCE · longue · ${SoundThemes.require(selectedThemeId).displayName}",
+                            paths = themeAmbiences[selectedThemeId]?.get(SoundMoment.NIGHT.key).orEmpty(),
+                            onChoose = { onImportAmbience(selectedThemeId, SoundMoment.NIGHT.key) },
+                            onRemove = { path -> onRemoveAmbience(selectedThemeId, SoundMoment.NIGHT.key, path) },
+                        )
+                    }
                 }
             }
         }
